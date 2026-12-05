@@ -17,9 +17,10 @@ with the "Device report" form.
 
 ## Known blind spot: keyboards
 
-Nobody testing Lghub has a Logitech keyboard yet. Keyboards get their live settings (lighting, per-key
-lighting and effects, game mode, Fn keys, G-key macros, report rate, Easy-Switch, the analog keys'
-switches), but none of it has been checked on a real keyboard.
+Keyboards get their live settings (lighting, per-key lighting and effects, game mode, Fn keys, G-key
+macros, report rate, Easy-Switch, the analog keys' switches), but most of it hasn't been checked on a real
+keyboard. The first keyboard report came in (a PRO X TKL: its lighting effects were refused, fixed in
+0.9.9.17 and waiting for the owner to confirm).
 
 What's stored in a keyboard's onboard profile (key assignments, macros, per-key actuation, its lighting)
 is shown but can't be changed yet: a wrong write would overwrite a profile, so writing stays off until

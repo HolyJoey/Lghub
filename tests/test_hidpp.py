@@ -73,8 +73,9 @@ class DeviceTest(unittest.TestCase):
 		dev = hidpp.Device(Scripted([error]))
 		self.assertFalse(dev.has(0x1F20))
 		busy = bytes([hidpp.LONG, hidpp.CORDED, 0xFF, 0, 0x00 | hidpp.SW_ID, 8])
+		busy_dev = hidpp.Device(Scripted([busy]))
 		with self.assertRaises(hidpp.HidppError):
-			hidpp.Device(Scripted([busy])).has(0x1F20)
+			busy_dev.has(0x1F20)
 
 	def test_report_size(self):
 		dev = hidpp.Device(Scripted([]), reports=(hidpp.SHORT, hidpp.LONG, hidpp.VERY_LONG))
