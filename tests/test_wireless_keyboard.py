@@ -130,6 +130,9 @@ class RgbEffectsTest(unittest.TestCase):
 		params = features.effect_params(features.FIXED, (1, 2, 3))
 		features.set_effect(dev, 1, 0, params, feature=zones[1].feature)
 		self.assertEqual(m.set[1], (0, params, 1))
+		self.assertEqual(m.sw_control, bytes([3, 7]))       # G HUB's software control flags first
+		features.set_effect(dev, 0, 1, params, persist=False, feature=zones[0].feature)
+		self.assertEqual(m.set[0], (1, params, 1))          # G HUB never sends 0 there
 
 
 class YetiTest(unittest.TestCase):

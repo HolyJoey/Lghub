@@ -581,6 +581,7 @@ class FakeRgbMouse(FakeMouse):
 	def __init__(self):
 		super().__init__('G502 X PLUS')
 		self.set = {}
+		self.sw_control = bytes(2)
 
 	def handle(self, feature, fn, p):
 		if feature != 0x8071:
@@ -591,6 +592,12 @@ class FakeRgbMouse(FakeMouse):
 			if p[1] == 0xFF:
 				return bytes([p[0], 0xFF]) + struct.pack('>H', 1 if p[0] == 0 else 2) + bytes([len(self.EFFECTS)])
 			return bytes([p[0], p[1]]) + struct.pack('>H', self.EFFECTS[p[1]])
+		if fn == 5:                     # software control flags: [0, ...] reads, [1, a, b] sets
+			if p[0] == 1:
+				self.sw_control = bytes(p[1:3])
+			return bytes([0, *self.sw_control])
+		if not any(self.sw_control):    # as the PRO X TKL (issue #1): refused until set
+			raise hidpp.HidppError(5)
 		self.set[p[0]] = (p[1], bytes(p[2:12]), p[12])
 		return b''
 

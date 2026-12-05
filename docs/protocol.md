@@ -152,8 +152,11 @@ Other tags' formats are still unknown.
   persist]`.
 - **0x8071**: fn 0 `[0xFF, 0xFF, 0]` → cluster count at byte 2; `[cluster, 0xFF, 0]` → location
   (bytes 2-3) and effect count (byte 4); `[cluster, effect, 0]` → effect id (bytes 2-3). fn 1
-  `[cluster, effect index, parameters, persist]` (**ours:** that it takes 0x8070's parameter
-  bytes and persist flag).
+  `[cluster, effect index, 10 parameter bytes, flags]` (G HUB's SetEffectByIndex: the same
+  parameter bytes as 0x8070; flags 1, or 2 when an unnamed flag of the effect is set, | 4 in one
+  mode of G HUB's; never 0). fn 5 = software control flags: `[0, 0, 0]` reads them (bytes 1-2),
+  `[1, a, b]` sets them; G HUB sets `[1, 3, 7]` when it starts driving the lighting and
+  `[1, 0, 0]` when it stops. A PRO X TKL refuses fn 1 ("logitech internal") until they are set.
 - HID++ effect ids, as G HUB's feature_8070 / feature_8071_lighting_effects read them (the
   same for both): 0 off, 1 fixed, 3 colour cycle, 4 colour wave, 10 breathing, 11 ripple,
   12 custom, 13 KITT, 14 colour blend, 15 / 16 signature (keyframes, active / idle), 17 Pulsar

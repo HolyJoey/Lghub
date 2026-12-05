@@ -190,11 +190,34 @@ def effect_params(effect_id, color=(255, 255, 255), period=3000, brightness=100,
 	return data.ljust(10, b'\0')
 
 
+SW_CONTROL = bytes([1, 3, 7])     # 0x8071 fn 5: [set, flags, flags] as G HUB sends them
+
+
+def take_sw_control(dev):
+	"""0x8071 fn 5 [1, 3, 7], once per Device: G HUB's lighting module sets these "SW Control
+	Flags" when it starts driving a device (0x142178830, after reading them with fn 5 [0, 0, 0])
+	and resets them with [1, 0, 0] when it stops (0x142179510). Without it a PRO X TKL refuses
+	fn 1 with 'logitech internal' (issue #1). G HUB ignores the answer; so do we."""
+	if getattr(dev, 'rgb_sw_control', False):
+		return
+	try:
+		dev.call(RGB_EFFECTS, 5, SW_CONTROL)
+	except hidpp.HidppError:
+		pass
+	dev.rgb_sw_control = True
+
+
 def set_effect(dev, zone, effect_index, params, persist=True, feature=COLOR_LED_EFFECTS):
-	"""0x8070 fn 3, or 0x8071 fn 1 (SetEffectByIndex: cluster, effect, then the parameters; that
-	they take 0x8070's parameter bytes and persist flag is ours)."""
-	fn = 1 if feature == RGB_EFFECTS else 3
-	dev.call(feature, fn, bytes([zone, effect_index]) + params + bytes([1 if persist else 0]))
+	"""0x8070 fn 3 [zone, effect index, 10 parameter bytes, persist], or 0x8071 fn 1 as G HUB's
+	SetEffectByIndex sends it (0x142172860): [cluster, effect index, get_raw_effect_params' 10
+	bytes, flags], after taking software control. G HUB's flags byte is 1, or 2 when a flag of
+	the effect (proto offset 0x18, not named) is set, | 4 in a mode of its own (0x658 == 2); it
+	never sends 0, so 0x8071 always gets 1 here."""
+	if feature == RGB_EFFECTS:
+		take_sw_control(dev)
+		dev.call(feature, 1, bytes([zone, effect_index]) + params + b'\x01')
+		return
+	dev.call(feature, 3, bytes([zone, effect_index]) + params + bytes([1 if persist else 0]))
 
 
 # --- polar pattern (0x8330, Yeti mics) -----------------------------------------------------
