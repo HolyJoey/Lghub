@@ -39,6 +39,12 @@ class GenericView(Gtk.Box):
 		page.append(self.panel)
 		self.stack.add_named(scrolled(page), 'settings')
 		self._add_nav('settings', 'Settings', 'emblem-system-symbolic')
+		self.actuation = None
+		if device.usb_id == '046d:c35b':
+			from rapid_ui import ActuationPage
+			self.actuation = ActuationPage(win, device)
+			self.stack.add_named(scrolled(self.actuation), 'actuation')
+			self._add_nav('actuation', 'Actuation', 'input-keyboard-symbolic')
 		if device.model.type == 'headset' and self._centurion(device) and perkey_ui.load_layout(device.model.key):
 			self.perkey = perkey_ui.PerKeyPage(win, device, self._apply_perkey)   # its LEDs over 0x0620
 			self.stack.add_named(scrolled(self.perkey), 'perkey')
@@ -70,6 +76,8 @@ class GenericView(Gtk.Box):
 
 	def close(self):
 		self.panel.close()
+		if self.actuation:
+			self.actuation.close()
 		if self.bv2:
 			self.bv2.close()
 		if self.audio:

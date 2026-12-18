@@ -33,4 +33,8 @@ class Worker:
 
 	def _post(self, callback, value):
 		if callback and not self._stopped:
-			GLib.idle_add(lambda: callback(value) and False)
+			def deliver():
+				if not self._stopped:
+					callback(value)
+				return False
+			GLib.idle_add(deliver)

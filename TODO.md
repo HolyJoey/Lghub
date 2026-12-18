@@ -22,9 +22,10 @@ macros, report rate, Easy-Switch, the analog keys' switches), but most of it has
 keyboard. The first keyboard report came in (a PRO X TKL: its lighting effects were refused, fixed in
 0.9.9.17 and waiting for the owner to confirm).
 
-What's stored in a keyboard's onboard profile (key assignments, macros, per-key actuation, its lighting)
-is shown but can't be changed yet: a wrong write would overwrite a profile, so writing stays off until
-someone checks it on a keyboard. 1.0 ships with it off unless a keyboard owner's report comes in first.
+The PRO X TKL RAPID (046d:c35b) has been checked on a real keyboard and supports editing its
+initial actuation and Rapid Trigger settings in the active onboard user profile. The editor validates
+and backs up the user directory and verifies the saved files. Changing other onboard settings
+(key assignments, macros, lighting) and writing profiles on other keyboard models still await testing.
 
 ## Needs a device to finish
 
@@ -52,7 +53,7 @@ Rough estimates of how much of each area's G HUB features Lghub has (overall abo
 | Surround, equalizer | 100% | a check on the G Pro X |
 | PRO 5-band equalizer | 95% | a check on the G Pro X |
 | Mice | 94% | a check on a mouse |
-| Keyboards | 88% | changing the onboard profile; a check on a keyboard |
+| Keyboards | 88% | remaining onboard profile settings; checks on more keyboards |
 | Headsets (other than the voice chain) | 85% | the settings above; a check on a newer headset |
 | Yeti controls | 100% | a check on a Yeti |
 | Litra lights | 90% | a check on a Litra Glow / Beam |

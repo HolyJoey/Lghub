@@ -118,6 +118,20 @@ class ImagesTest(unittest.TestCase):
 		self.assertIsNone(depots.fetch_metadata('no_such_model'))
 		self.assertIsNone(depots.fetch_battery('no_such_model'))
 
+	def test_rapid_iso_metadata_has_its_own_cache(self):
+		self.data = depot([('metadata.json', b'{"images": ["ANSI"]}')])
+		ansi = depots.fetch_metadata('pro_x_tkl_rapid')
+		self.data = depot([('metadata.json', b'{"images": ["ISO"]}')])
+		iso = depots.fetch_metadata('pro_x_tkl_rapid_iso')
+		self.assertNotEqual(ansi, iso)
+		with open(ansi) as f:
+			self.assertEqual(json.load(f)['images'], ['ANSI'])
+		with open(iso) as f:
+			self.assertEqual(json.load(f)['images'], ['ISO'])
+		reads = self.reads
+		self.assertEqual(depots.fetch_metadata('pro_x_tkl_rapid_iso'), iso)
+		self.assertEqual(self.reads, reads)
+
 	def test_missing_files(self):
 		self.data = depot([('front.png', PNG)])
 		self.assertIsNone(depots.fetch_metadata('g733'))

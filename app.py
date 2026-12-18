@@ -188,6 +188,7 @@ class MainWindow(Adw.ApplicationWindow):
 		self.stack.add_named(self.blue_voice, 'bluevoice')
 		self.device_view = None
 		self.current = None  # the Device whose page is open (None: home, or Blue VO!CE on its own)
+		self.reconnect = None
 		self.found = []
 		self.paired = {}       # receiver id -> devices paired to it and switched on
 		self.scanned = {}      # receiver id -> when it was last asked
@@ -209,52 +210,62 @@ class MainWindow(Adw.ApplicationWindow):
 		self._open_pending()
 
 	def _open_pending(self):
-		"""--page device:<model or pid>: open it once it has been found."""
+		"""Open a device, and optionally one of its pages, once it has been found."""
 		if not self.pending:
 			return
-		wanted = self.pending.split(':', 1)[1]
+		wanted, _, page = self.pending.split(':', 1)[1].partition('/')
 		match = next((d for d in self.home.devices if d.model.key == wanted or d.usb_id.endswith(wanted)
 		              or d.id.endswith(wanted)), None)
 		if match:
 			self.pending = None
-			self.show_device(match)
+			self.show_device(match, page)
 
 	def toast(self, text):
 		self.toasts.add_toast(Adw.Toast(title=GLib.markup_escape_text(text), timeout=4))
 
 	def show_home(self):
 		self.current = None
+		self.reconnect = None
 		self.stack.set_visible_child_name('home')
 
 	def show_games(self):
 		self.current = None
+		self.reconnect = None
 		if not self.stack.get_child_by_name('games'):
 			self.stack.add_named(scrolled(games_ui.GamesPage(self)), 'games')
 		self.stack.set_visible_child_name('games')
 
 	def show_settings(self):
 		self.current = None
+		self.reconnect = None
 		if self.stack.get_child_by_name('settings'):
 			self.stack.remove(self.stack.get_child_by_name('settings'))      # fresh: the games list may have changed
 		self.stack.add_named(scrolled(settings_ui.SettingsPage(self)), 'settings')
 		self.stack.set_visible_child_name('settings')
 
-	def show_device(self, device):
+	def show_device(self, device, page=None):
 		"""Open a device's page (None: the headset view without a headset, for --page)."""
 		self.current = device
+		self.reconnect = None
 		if device is None or devices.blue_voice_model(device):
 			self.blue_voice.set_device(device)
 			self.stack.set_visible_child_name('bluevoice')
 			return
-		if self.device_view:
-			if hasattr(self.device_view, 'close'):
-				self.device_view.close()
-			self.stack.remove(self.device_view)
+		self._close_device_view()
 		views = {'mouse': mouse_ui.MouseView, 'camera': webcam_ui.WebcamView, 'receiver': DeviceView}
 		view = views.get(device.model.type, hidpp_ui.GenericView)
 		self.device_view = view(self, device)
 		self.stack.add_named(self.device_view, 'device')
 		self.stack.set_visible_child_name('device')
+		if page in getattr(self.device_view, 'nav_buttons', {}):
+			self.device_view.show_page(page)
+
+	def _close_device_view(self):
+		if self.device_view:
+			if hasattr(self.device_view, 'close'):
+				self.device_view.close()
+			self.stack.remove(self.device_view)
+			self.device_view = None
 
 	def _discover(self):
 		self.found = devices.discover()
@@ -313,13 +324,31 @@ class MainWindow(Adw.ApplicationWindow):
 		for d in self.found:
 			paired = self.paired.get(d.id)
 			shown.extend(paired if paired else [d])
-		if [d.id for d in shown] != [d.id for d in self.home.devices] or not self.home.devices:
+		if shown != self.home.devices or not self.home.devices:
 			self.home.show(shown)
 		self._fetch_pictures(shown)
 		self._open_pending()
-		if self.current and self.current.id not in {d.id for d in shown}:
-			self.toast(f'{self.current.name} was disconnected')
+		self._refresh_device_connection(shown)
+
+	def _refresh_device_connection(self, shown):
+		if self.reconnect:
+			previous, page = self.reconnect
+		elif self.current:
+			previous, page = self.current, None
+			if self.stack.get_visible_child_name() == 'device' and hasattr(self.device_view, 'stack'):
+				page = self.device_view.stack.get_visible_child_name()
+		else:
+			return
+		match = next((d for d in shown if (d.id, d.usb_id, d.serial) ==
+		              (previous.id, previous.usb_id, previous.serial)), None)
+		if match:
+			if self.reconnect or match.usb_address != previous.usb_address:
+				self.show_device(match, page)
+		elif self.current:
+			self.toast(f'{previous.name} was disconnected')
 			self.show_home()
+			self._close_device_view()
+			self.reconnect = previous, page
 
 
 def start_service():

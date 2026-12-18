@@ -1,4 +1,5 @@
 """Finding devices: USB in sysfs, the simulator, models, and what's behind a receiver."""
+import errno
 import os
 import sys
 import tempfile
@@ -38,6 +39,24 @@ class DiscoverTest(unittest.TestCase):
 		self.assertTrue(g815.icon)
 		with mock.patch.object(devices, 'SYS_USB', '/nonexistent'):
 			self.assertEqual(devices._usb_devices(), [])
+
+	def test_usb_replug_at_the_same_port_has_a_new_address(self):
+		with (tempfile.TemporaryDirectory() as root,
+		      mock.patch.object(devices, 'SYS_USB', root),
+		      mock.patch.object(devices, 'SYS_HID', '/nonexistent'),
+		      mock.patch.dict(os.environ, {devices.FAKE_ENV: ''})):
+			usb_tree(root, [('3-2', '046d', 'c35b', 'ABC')])
+			address = os.path.join(root, '3-2', 'devnum')
+			with open(address, 'w') as f:
+				f.write('6\n')
+			first, = devices.discover()
+			with open(address, 'w') as f:
+				f.write('7\n')
+			second, = devices.discover()
+		self.assertEqual(first.id, second.id)
+		self.assertEqual(first.serial, second.serial)
+		self.assertEqual((first.usb_address, second.usb_address), ('6', '7'))
+		self.assertNotEqual(first, second)
 
 	def test_bluetooth_devices(self):
 		with tempfile.TemporaryDirectory() as root:
@@ -130,6 +149,28 @@ class DiscoverTest(unittest.TestCase):
 			found = devices.scan_receiver(receiver)
 		self.assertEqual([(f.id, f.index) for f in found], [('usb:3-1#2', 2)])
 		transport.close.assert_called_once()
+
+	def test_hidpp_open_retries_while_udev_is_setting_access(self):
+		keyboard = devices.Device('usb:3-2', '046d:c35b', devices.model_for('046d:c35b'), usb_address='7')
+		with (mock.patch.dict(os.environ, {devices.FAKE_ENV: ''}),
+		      mock.patch.object(devices, '_read', return_value='7'),
+		      mock.patch.object(devices.time, 'sleep') as sleep,
+		      mock.patch.object(hidpp, 'open_usb',
+		                        side_effect=[OSError(errno.EACCES, 'access pending'), 'dev']) as open_usb):
+			self.assertEqual(devices.open_hidpp(keyboard), 'dev')
+		self.assertEqual(open_usb.call_count, 2)
+		sleep.assert_called_once()
+
+	def test_hidpp_open_does_not_retry_a_different_usb_connection(self):
+		keyboard = devices.Device('usb:3-2', '046d:c35b', devices.model_for('046d:c35b'), usb_address='7')
+		with (mock.patch.dict(os.environ, {devices.FAKE_ENV: ''}),
+		      mock.patch.object(devices, '_read', side_effect=['7', '8']),
+		      mock.patch.object(devices.time, 'sleep'),
+		      mock.patch.object(hidpp, 'open_usb', side_effect=OSError(errno.ENODEV, 'disconnected')) as open_usb):
+			with self.assertRaises(OSError) as error:
+				devices.open_hidpp(keyboard)
+		self.assertEqual(error.exception.errno, errno.ENODEV)
+		open_usb.assert_called_once()
 
 
 if __name__ == '__main__':

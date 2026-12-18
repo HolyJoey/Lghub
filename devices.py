@@ -7,8 +7,10 @@ device itself is asked for the rest (HID++, V4L2) on its own page.
 
 Discovery reads sysfs only, so it needs no permissions and is cheap enough to poll.
 """
+import errno
 import os
 import re
+import time
 from dataclasses import dataclass
 
 LOGITECH = '046d'
@@ -208,6 +210,7 @@ class Device:
 	model: Model
 	serial: str = ''
 	index: int = 0xFF   # HID++ device index: 0xFF corded, 1-6 paired to a receiver
+	usb_address: str = ''  # sysfs devnum, assigned anew when the device is plugged in
 
 	@property
 	def port(self):
@@ -278,7 +281,7 @@ def _read(path):
 
 
 def _usb_devices():
-	"""[(port path, vid:pid, serial, product name)] for every USB device (not interfaces or root hubs)."""
+	"""[(port, vid:pid, serial, product, address)] for USB devices (excluding interfaces and hubs)."""
 	try:
 		names = sorted(os.listdir(SYS_USB))
 	except OSError:
@@ -290,7 +293,8 @@ def _usb_devices():
 		base = os.path.join(SYS_USB, name)
 		vid, pid = _read(os.path.join(base, 'idVendor')), _read(os.path.join(base, 'idProduct'))
 		if vid and pid:
-			found.append((name, f'{vid}:{pid}'.lower(), _read(os.path.join(base, 'serial')), _read(os.path.join(base, 'product'))))
+			serial, product, address = (_read(os.path.join(base, key)) for key in ('serial', 'product', 'devnum'))
+			found.append((name, f'{vid}:{pid}'.lower(), serial, product, address))
 	return found
 
 
@@ -320,19 +324,19 @@ def _fake_devices():
 	for i, item in enumerate(filter(None, (s.strip().lower() for s in os.environ.get(FAKE_ENV, '').split(',')))):
 		item, _, port = item.partition('@')
 		usb_id = item if ':' in item else f'{LOGITECH}:{item}'
-		found.append((port or f'fake{i}', usb_id, '', ''))
+		found.append((port or f'fake{i}', usb_id, '', '', ''))
 	return found
 
 
 def discover():
 	"""Connected devices we know or that are Logitech's, in a stable order."""
 	devices = []
-	for port, usb_id, serial, product in _usb_devices() + _fake_devices():
+	for port, usb_id, serial, product, address in _usb_devices() + _fake_devices():
 		model = model_for(usb_id)
 		if model and is_unknown(model) and product:   # not in the catalog: the name it gives itself
 			model = match_model(product, 'other', fallback=model)
 		if model:
-			devices.append(Device(f'usb:{port}', usb_id, model, serial))
+			devices.append(Device(f'usb:{port}', usb_id, model, serial, usb_address=address))
 	for hid_name, usb_id, address, name in _bluetooth_devices():
 		# the Bluetooth product id if the catalog has it, else the name the device gives itself
 		model = _BY_USB_ID.get(usb_id) or match_model(name or f'Logitech device {usb_id}', 'other')
@@ -370,7 +374,19 @@ def open_hidpp(device):
 			return centurion.open_usb(device.port, pid)
 		except OSError:
 			pass                                      # then plain HID++, if it has that
-	return hidpp.open_usb(device.port, device.index)
+	# sysfs can list a newly attached USB device before udev grants access to its hidraw node.
+	devnum = os.path.join(SYS_USB, device.port, 'devnum')
+	deadline = time.monotonic() + 1.5
+	for delay in (0.1, 0.2, 0.4, 0.6, None):
+		if device.usb_address and _read(devnum) != device.usb_address:
+			raise OSError(errno.ENODEV, 'USB device disconnected or changed')
+		try:
+			return hidpp.open_usb(device.port, device.index)
+		except OSError as error:
+			if (not device.usb_address or delay is None or time.monotonic() + delay > deadline or
+			    error.errno not in (errno.EACCES, errno.EPERM, errno.ENOENT, errno.ENODEV)):
+				raise
+			time.sleep(delay)
 
 
 KIND_TYPES = {'mouse': 'mouse', 'trackball': 'mouse', 'touchpad': 'mouse', 'keyboard': 'keyboard',

@@ -22,12 +22,13 @@ import onboard_macros
 import perkey
 import perkey_ui
 import store
-from ui import box, label
+from ui import box, button_widget, label
 from worker import Worker
 
 NOTIFY_SELECTED = 'notify::selected'
 NOTIFY_ACTIVE = 'notify::active'
 NOTIFY_RGBA = 'notify::rgba'
+LIGHTING_SETTLE_MS = 150
 
 
 def card(title, hint=None):
@@ -44,6 +45,31 @@ def row(title, widget):
 	widget.set_valign(Gtk.Align.CENTER)
 	r.append(widget)
 	return r
+
+
+def _settled_lighting_change(widget, apply):
+	"""Apply the last value in a burst of slider or effect changes."""
+	pending = None
+
+	def cancel(*_):
+		nonlocal pending
+		if pending is not None:
+			GLib.source_remove(pending)
+			pending = None
+
+	def send():
+		nonlocal pending
+		pending = None
+		apply()
+		return GLib.SOURCE_REMOVE
+
+	def schedule(*_):
+		nonlocal pending
+		cancel()
+		pending = GLib.timeout_add(LIGHTING_SETTLE_MS, send)
+
+	widget.connect('unrealize', cancel)
+	return schedule
 
 
 # Features read the same way on connect: (feature, info key, reader)
@@ -203,7 +229,7 @@ def battery_warnings_card(card=card, row=row, battery=True, osd=False):
 	return c
 
 
-def zone_card(zone, loading, do, dev):
+def zone_card(zone, loading, do, dev, set_effect=features.set_effect):
 	"""A lighting zone's effect, colour, speed and brightness (0x8070 / 0x8071), applied live."""
 	c = card(f'Lighting · {zone.name}')
 	effects = [(i, eid) for i, eid in zone.effects]
@@ -238,13 +264,12 @@ def zone_card(zone, loading, do, dev):
 		eid = effects[effect_dd.get_selected()][1]
 		color_row.set_visible(eid in features.NEEDS_COLOR)
 		color2_row.set_visible(eid in features.NEEDS_COLOR2)
-		direction_row.set_visible(eid == features.COLOR_WAVE)
+		direction_row.set_visible(eid in (features.COLOR_WAVE, features.WAVE_SMOOTH))
 		style_row.set_visible(eid in features.SIGNATURE_STYLES)
 		speed_row.set_visible(eid in features.NEEDS_SPEED)
 		bright_row.set_visible(eid in features.NEEDS_BRIGHTNESS)
 
 	def apply(*_):
-		visible()
 		if loading():
 			return
 		index, eid = effects[effect_dd.get_selected()]
@@ -254,14 +279,21 @@ def zone_card(zone, loading, do, dev):
 		params = features.effect_params(eid, rgb(color), speed.get_value() * 1000, bright.get_value(), rgb(color2),
 		                                list(features.DIRECTIONS)[direction.get_selected()],
 		                                list(features.STYLES)[style.get_selected()])
-		do(lambda: features.set_effect(dev(), zone.index, index, params, feature=zone.feature))
-	effect_dd.connect(NOTIFY_SELECTED, apply)
-	color.connect(NOTIFY_RGBA, apply)
-	color2.connect(NOTIFY_RGBA, apply)
-	direction.connect(NOTIFY_SELECTED, apply)
-	style.connect(NOTIFY_SELECTED, apply)
-	speed.connect('value-changed', apply)
-	bright.connect('value-changed', apply)
+		do(lambda: set_effect(dev(), zone.index, index, params, feature=zone.feature))
+	schedule = _settled_lighting_change(c, apply)
+
+	def changed(*_):
+		visible()
+		if not loading():
+			schedule()
+
+	effect_dd.connect(NOTIFY_SELECTED, changed)
+	color.connect(NOTIFY_RGBA, changed)
+	color2.connect(NOTIFY_RGBA, changed)
+	direction.connect(NOTIFY_SELECTED, changed)
+	style.connect(NOTIFY_SELECTED, changed)
+	speed.connect('value-changed', changed)
+	bright.connect('value-changed', changed)
 	visible()
 	return c
 
@@ -353,7 +385,13 @@ class SettingsPanel(Gtk.Box):
 		self.worker.submit(self._connect, self._connected, self._no_hidpp)
 
 	def close(self):
+		self.worker.submit(self._close_device)
 		self.worker.stop()
+
+	def _close_device(self):
+		if self.dev is not None:
+			self.dev.close()
+			self.dev = None
 
 	def set_sidetone_elsewhere(self, elsewhere):
 		self.sidetone_elsewhere = elsewhere
@@ -364,20 +402,34 @@ class SettingsPanel(Gtk.Box):
 		"""Per-key colours ({"group:id": [r, g, b]}) to the device, if it has per-key lighting."""
 		dev = self.dev
 		if dev is not None:
-			light_map = perkey.load_light_map(self.device.model.key)
+			model = self.device.model.key
+			if model in lightsync.SYNC_MODELS and store.load_config().get('sync_rgb', False):
+				self.win.toast('Sync RGB is on. Switch it off in Settings → Lighting to use individual colours.')
+				return
+			light_map = perkey.load_light_map(model)
 
 			def send():
 				if not dev.has(perkey.PERKEY) and dev.has(perkey.HOST_MODE):     # a newer headset (0x0620)
 					dev.call(perkey.HOST_MODE, perkey.HM_SET_STATE, bytes([1]))
 					perkey.apply_host_mode(dev, colors, persist=True, light_map=light_map)
 				else:
-					perkey.apply(dev, colors, light_map=light_map)
+					perkey.apply(dev, colors, persist=model != lightsync.RAPID_KEYBOARD, light_map=light_map)
+				lightsync.save_keyboard_effect(model)
 			self._do(send)
 
 	# --- talking to the device ------------------------------------------------------------
 
 	def _connect(self):
 		dev = devices.open_hidpp(self.device)
+		try:
+			info = self._read_device(dev)
+		except Exception:
+			dev.close()
+			raise
+		self.dev = dev
+		return info
+
+	def _read_device(self, dev):
 		info = {'features': dev.feature_list(), 'name': dev.name(), 'firmware': dev.firmware(),
 		        'battery': features.battery(dev, self._curves(dev))}
 		have = info['features']
@@ -404,10 +456,12 @@ class SettingsPanel(Gtk.Box):
 		if features.ONBOARD in have:
 			info['mode'] = dev.call(features.ONBOARD, 2)[0]
 			info['profiles'] = (dev.call(features.ONBOARD, 0)[3], dev.call(features.ONBOARD, 4)[1])
-		saved = perkey_ui.load_colors(self.device.model.key)
-		if (perkey.PERKEY in have or perkey.PERKEY_V1 in have) and saved:
-			perkey.apply(dev, saved, light_map=perkey.load_light_map(self.device.model.key))   # ours: the saved colours go back on when the keyboard connects
-		self.dev = dev
+		model = self.device.model.key
+		use_saved_colors = model != lightsync.RAPID_KEYBOARD or (
+			not store.load_config().get('sync_rgb', False) and not lightsync.keyboard_effect(model))
+		if use_saved_colors and (perkey.PERKEY in have or perkey.PERKEY_V1 in have):
+			if saved := perkey_ui.load_colors(model):
+				perkey.apply(dev, saved, persist=model != lightsync.RAPID_KEYBOARD, light_map=perkey.load_light_map(model))
 		return info
 
 	def _curves(self, dev):
@@ -475,7 +529,8 @@ class SettingsPanel(Gtk.Box):
 		else:
 			return
 		info['game_mode'] = (most, features.game_mode_keys(model), keys)
-		features.apply_game_mode(dev, info['game_mode'][1])   # ours: the chosen keys stay off
+		if model in store.read_json(f'{store.CONFIG_DIR}/{features.GAME_MODE_FILE}', {}):
+			features.apply_game_mode(dev, info['game_mode'][1])
 
 	def _do(self, job, done=None):
 		self.worker.submit(job, done, lambda e: self.win.toast(f'The device refused: {e}'))
@@ -550,8 +605,9 @@ class SettingsPanel(Gtk.Box):
 		value, high = info['brightness']
 		c = card('Brightness')
 		s = slider(0, high, value)
-		s.connect('value-changed', lambda w: self.loading or self._do(
-			lambda v=int(w.get_value()): features.set_brightness(self.dev, v)))
+		apply = _settled_lighting_change(c, lambda: self.loading or self._do(
+			lambda v=int(s.get_value()): features.set_brightness(self.dev, v)))
+		s.connect('value-changed', apply)
 		c.append(row('Lighting brightness', s))
 		return c
 
@@ -635,9 +691,14 @@ class SettingsPanel(Gtk.Box):
 		return c
 
 	def _analog_card(self, info):
-		c = card('Analog keys', 'Switches G HUB offers for keyboards with analog (magnetic) keys.')
+		rapid_editor = self.device.usb_id == '046d:c35b'
+		hint = ('Configure actuation points and Rapid Trigger on the Actuation page.'
+		        if rapid_editor else 'Switches G HUB offers for keyboards with analog (magnetic) keys.')
+		c = card('Analog keys', hint)
 		for key, title, setter in (('rapid_trigger', 'Rapid trigger', features.set_rapid_trigger),
 		                           ('key_priority', 'Key priority', features.set_key_priority)):
+			if key not in info['analog'] or (rapid_editor and key == 'rapid_trigger'):
+				continue
 			sw = Gtk.Switch(active=info['analog'][key], valign=Gtk.Align.CENTER)
 			sw.connect(NOTIFY_ACTIVE, lambda w, _p, s=setter: self.loading or self._do(
 				lambda on=w.get_active(): s(self.dev, on)))
@@ -997,4 +1058,16 @@ class SettingsPanel(Gtk.Box):
 		return c
 
 	def _zone_card(self, zone):
-		return zone_card(zone, lambda: self.loading, lambda job: self._do(job), lambda: self.dev)
+		model = self.device.model.key
+		if model in lightsync.SYNC_MODELS and store.load_config().get('sync_rgb', False):
+			c = card(f'Lighting · {zone.name}', 'Sync RGB is on. Switch it off to set an individual effect.')
+			c.append(button_widget('Sync RGB settings', ['ghost'], self.win.show_settings))
+			return c
+		if model != 'pro_x_tkl_rapid' or zone.feature != features.RGB_EFFECTS:
+			return zone_card(zone, lambda: self.loading, self._do, lambda: self.dev)
+
+		def set_effect(dev, index, effect_index, params, feature):
+			features.set_controlled_rgb_effect(dev, index, effect_index, params)
+			lightsync.save_keyboard_effect(model, {'zone': index, 'index': effect_index, 'params': list(params)})
+
+		return zone_card(zone, lambda: self.loading, self._do, lambda: self.dev, set_effect=set_effect)

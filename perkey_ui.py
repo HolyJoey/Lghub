@@ -8,6 +8,7 @@ from gi.repository import Gdk, GdkPixbuf, GLib, Gtk
 import depots
 import freestyle_ui
 import lightsync_ui
+import lightsync
 import perkey
 import store
 from ui import box, button_widget, label, page_header
@@ -177,6 +178,9 @@ class PerKeyPage(Gtk.Box):
 
 	def _paint(self):
 		if not self.selected:
+			return
+		if not self.editing and self.model in lightsync.SYNC_MODELS and store.load_config().get('sync_rgb', False):
+			self.win.toast('Sync RGB is on. Switch it off in Settings → Lighting to use individual colours.')
 			return
 		rgba = self.color.get_rgba()
 		rgb = [round(v * 255) for v in (rgba.red, rgba.green, rgba.blue)]
