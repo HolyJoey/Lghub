@@ -57,6 +57,8 @@ levelbar.meter block.full {{ background: #ff8a8a; border-radius: 4px; }}
 levelbar.meter block.empty {{ background: transparent; }}
 scale highlight {{ background: {ACCENT}; }}
 scale slider {{ background: #eceef2; }}
+scale.rapid-travel slider {{ margin: 0; min-width: 16px; min-height: 16px; }}
+scale.rapid-travel highlight {{ background: #e9aa56; }}
 switch:checked {{ background: {ACCENT}; }}
 list.plain {{ background: none; }}
 list.plain > row {{ background: #161a20; border: 1px solid #22262e; border-radius: 12px; margin-bottom: 8px; padding: 8px 12px; }}

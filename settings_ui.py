@@ -33,8 +33,15 @@ def _row(text, widget, hint=None):
 class SettingsPage(Gtk.Box):
 	def __init__(self, win):
 		super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=20, css_classes=['page'])
-		self.append(page_header('Settings', 'Lghub itself: notifications, the tray and profiles.',
+		self.append(page_header('Settings', 'Lighting, notifications, the tray and profiles.',
 		                        button_widget('Devices', ['ghost'], win.show_home)))
+		lighting = box(spacing=12, css=['card'])
+		lighting.append(label('Lighting', ['section-title']))
+		lighting.append(_row('Sync RGB', _switch('sync_rgb', False),
+		                     'Plays one colour cycle on the G502 HERO and PRO X TKL RAPID. '
+		                     'Switch it off to set the devices’ effects separately.'))
+		self.append(lighting)
+
 		notes = box(spacing=12, css=['card'])
 		notes.append(label('Notifications', ['section-title']))
 		notes.append(_row('Low battery', _switch('battery_warnings'), 'At 30 % and again at 15 %.'))

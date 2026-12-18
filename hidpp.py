@@ -48,8 +48,9 @@ class HidppError(Exception):
 
 
 class NoReply(HidppError):
-	def __init__(self):
-		Exception.__init__(self, 'the device did not answer')
+	def __init__(self, feature=None, function=None):
+		detail = f' (feature 0x{feature:04x}, function {function})' if feature is not None else ''
+		Exception.__init__(self, f'the device did not answer{detail}')
 		self.code = None
 
 
@@ -87,6 +88,7 @@ class Device:
 	def __init__(self, transport, index=CORDED, reports=(LONG,)):
 		self.transport = transport
 		self.index = index
+		self.software_id = SW_ID
 		self.reports = set(reports) or {LONG}
 		self._features = {ROOT: 0}
 		self._backlog = []      # notifications that came in while waiting for an answer
@@ -98,7 +100,7 @@ class Device:
 
 	def request(self, feature_index, function, params=b''):
 		"""Send one request and return the 16 parameter bytes of the answer."""
-		func_sw = (function << 4) | SW_ID
+		func_sw = (function << 4) | self.software_id
 		report = self._report_for(len(params))
 		msg = bytes([report, self.index, feature_index, func_sw]) + bytes(params)
 		size = SIZES[report]
@@ -174,7 +176,7 @@ class Device:
 		try:
 			return self.request(index, function, params)
 		except NoReply:
-			raise
+			raise NoReply(feature_id, function) from None
 		except HidppError as e:
 			raise HidppError(e.code, feature_id, function) from None
 
@@ -285,6 +287,9 @@ def open_usb(usb_port, index=CORDED):
 		try:
 			dev.protocol_version()
 			return dev
+		except OSError as e:
+			last = e
+			dev.close()
 		except HidppError:
 			dev.close()
 	raise last

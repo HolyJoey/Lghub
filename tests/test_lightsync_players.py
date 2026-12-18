@@ -73,6 +73,28 @@ class TargetTest(unittest.TestCase):
 		dev.call.assert_called_with(mouse.ONBOARD, 3, bytes([0, 2]))
 
 
+class SynchronizedCycleTest(unittest.TestCase):
+	def test_both_devices_get_the_same_colour_for_each_frame(self):
+		mouse_target = FakeTarget(['ZONE:0', 'ZONE:1'], zonal=True)
+		keyboard_target = FakeTarget(['PERKEY_KEYBOARD:4', 'PERKEY_KEYBOARD:5'])
+		devices = [mock.Mock(name=name) for name in ('mouse', 'keyboard')]
+		for device, model in zip(devices, lightsync.SYNC_MODELS):
+			device.model.key = model
+			device.name = model
+		player = lightsync.SynchronizedCycle(devices)
+		player.stop_event = mock.Mock()
+		player.stop_event.is_set.side_effect = [False, False, True]
+		with mock.patch.object(lightsync, 'devices_open', side_effect=[mock.Mock(), mock.Mock(call=mock.Mock(return_value=bytes(3)))]), \
+				mock.patch.object(lightsync, 'make_target', side_effect=[mouse_target, keyboard_target]), \
+				mock.patch.object(lightsync.time, 'monotonic', side_effect=[0, 0, 0, 2.5, 2.5]), \
+				mock.patch.object(player, '_restore') as restore:
+			player._run()
+		self.assertEqual([frame['ZONE:0'] for frame in mouse_target.sent], [[255, 0, 0], [128, 128, 0]])
+		for mouse_frame, keyboard_frame in zip(mouse_target.sent, keyboard_target.sent, strict=True):
+			self.assertTrue(all(color == mouse_frame['ZONE:0'] for color in keyboard_frame.values()))
+		self.assertEqual(restore.call_count, 2)
+
+
 class VisualizerLoopTest(unittest.TestCase):
 	def run_visualizer(self, target, options=None):
 		freqs = lightsync.band_freqs()

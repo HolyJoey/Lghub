@@ -257,7 +257,9 @@ def apply(dev, colors, persist=True, light_map=None):
 	for i in range(0, len(entries), PER_REPORT):
 		batch = entries[i:i + PER_REPORT]
 		reply = dev.call(PERKEY, SET_INDIVIDUAL, b''.join(bytes(e) for e in batch))
-		if any(reply[4 * n] != e[0] for n, e in enumerate(batch)):   # G HUB checks the echo too
+		expected = bytes(entry[0] for entry in batch)
+		# The PRO X TKL RAPID returns consecutive zone IDs. Other devices echo the full records.
+		if reply[:len(batch)] != expected and reply[:4 * len(batch):4] != expected:
 			raise OSError(f'keyboard did not take zones {[e[0] for e in batch]}')
 	dev.call(PERKEY, FRAME_END, bytes([1 if persist else 0]) + struct.pack('>HH', 0, 0))
 	return len(entries)

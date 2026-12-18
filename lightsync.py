@@ -19,12 +19,14 @@ import os
 import subprocess
 import threading
 import time
+from contextlib import ExitStack, closing
 
 import hidpp
 import perkey
 import store
 
 FILE = os.path.join(store.CONFIG_DIR, 'lightsync.json')
+KEYBOARD_EFFECT_FILE = os.path.join(store.CONFIG_DIR, 'keyboard_lighting.json')
 RATE = 16000
 FRAME = 512                 # samples per analysis: 32 ms
 BANDS = 8
@@ -33,6 +35,10 @@ FPS = 25
 FLOOR_DB = -60.0
 SCREEN_FPS = 10             # about 14 ms of CPU per frame (grim and the averaging)
 SAMPLE_STEP = 8             # every 8th pixel of every 8th row
+RAPID_KEYBOARD = 'pro_x_tkl_rapid'
+SYNC_MODELS = ('g502_hero', RAPID_KEYBOARD)
+SYNC_FPS = 12               # let the keyboard finish each frame before sending the next
+SYNC_SOFTWARE_ID = 0x0C     # keep RGB replies separate from UI and other service traffic
 
 # G HUB's region names; the rectangles (left, top, right, bottom as fractions of the screen) ours
 REGIONS = {
@@ -49,6 +55,24 @@ def load():
 
 def save(data):
 	store._write_json(FILE, data)
+
+
+def keyboard_effect(model):
+	return store.read_json(KEYBOARD_EFFECT_FILE, {}).get(model)
+
+
+def apply_keyboard_effect(dev, effect):
+	import features
+	features.set_controlled_rgb_effect(dev, effect['zone'], effect['index'], bytes(effect['params']))
+
+
+def save_keyboard_effect(model, effect=None):
+	data = store.read_json(KEYBOARD_EFFECT_FILE, {})
+	if effect is not None:
+		data[model] = effect
+	elif data.pop(model, None) is None:
+		return
+	store.write_json(KEYBOARD_EFFECT_FILE, data)
 
 
 def band_freqs(bands=BANDS):
@@ -327,6 +351,22 @@ class ZoneTarget:
 			zone, index, feature, _name = self.fixed[key]
 			params = features.effect_params(features.FIXED, tuple(c))
 			features.set_effect(self.dev, zone, index, params, persist=False, feature=feature)
+
+	def restore_mouse_profile(self, model):
+		"""Reapply the active G502 HERO profile's effects after streaming fixed colours."""
+		import features
+		import mouse
+		driver = mouse.Mouse(self.dev, model)
+		active = driver.current_profile()
+		profile = next((p for p in driver.load_profiles() if p.number == active), None)
+		if profile is None:
+			raise OSError(f'could not read active mouse profile {active}')
+		for zone in features.zones(self.dev):
+			led = profile.led(zone.index)
+			index = next((i for i, effect in zone.effects if effect == led.effect), None)
+			if index is not None:
+				params = features.effect_params(led.effect, led.color, led.period, led.brightness)
+				features.set_effect(self.dev, zone.index, index, params, persist=False, feature=zone.feature)
 
 
 def restore_zones(dev):
@@ -695,32 +735,132 @@ def devices_open(device):
 	return devices.open_hidpp(device)
 
 
+class SynchronizedCycle:
+	"""Send each phase of one colour cycle to both devices before advancing it."""
+
+	def __init__(self, devices):
+		self.devices = devices
+		self.stop_event = threading.Event()
+		self.thread = threading.Thread(target=self._run, daemon=True)
+
+	def start(self):
+		self.thread.start()
+
+	def stop(self):
+		self.stop_event.set()
+		self.thread.join()
+
+	def _send(self, target, color):
+		frame = dict.fromkeys(target.keys, color)
+		for attempt in range(3):
+			try:
+				target.send(frame)
+				return True
+			except hidpp.HidppError as error:
+				if error.code != 8 or attempt == 2:
+					raise
+				if self.stop_event.wait(0.025):
+					return False
+
+	def _restore(self, device, target, control):
+		import features
+		try:
+			if target.zonal:
+				target.restore_mouse_profile(device.model.key)
+				return
+			if effect := keyboard_effect(device.model.key):
+				apply_keyboard_effect(target.dev, effect)
+			elif colors := perkey.load_colors(device.model.key):
+				target.send(colors)
+			elif control is not None and not control[0] & 1:
+				# Hand the LEDs back to the active firmware effect, which discards the streamed frame.
+				try:
+					target.dev.call(features.RGB_EFFECTS, 5, bytes([1, control[0] | 1, control[1]]))
+				finally:
+					target.dev.call(features.RGB_EFFECTS, 5, b'\x01' + control)
+		except (OSError, hidpp.HidppError) as error:
+			print(f'lightsync: could not restore {device.name}: {error}', flush=True)
+
+	def _run(self):
+		import features
+		import softlight
+		try:
+			with ExitStack() as stack:
+				targets = []
+				for device in self.devices:
+					dev = stack.enter_context(closing(devices_open(device)))
+					dev.software_id = SYNC_SOFTWARE_ID
+					target = make_target(dev, device.model.key)
+					if not target or not target.keys:
+						raise OSError(f'no RGB target for {device.name}')
+					control = (dev.call(features.RGB_EFFECTS, 5, b'\0')[1:3]
+					           if not target.zonal and dev.has(features.RGB_EFFECTS) else None)
+					targets.append((device, target, control))
+				# Wait for the keyboard's frame commit before changing the mouse's two zones.
+				targets.sort(key=lambda item: item[1].zonal)
+				effect = softlight.ColorCycle(['color'])
+				start = time.monotonic()
+				shown = None
+				for device, target, control in targets:
+					stack.callback(self._restore, device, target, control)
+				while not self.stop_event.is_set():
+					frame_start = time.monotonic()
+					color = effect.frame(frame_start - start)['color']
+					if color != shown:
+						for _device, target, _control in targets:
+							if not self._send(target, color):
+								return
+						if shown is None:
+							names = ' and '.join(device.name for device in self.devices)
+							print(f'engine: synchronized RGB color cycle on {names}', flush=True)
+						shown = color
+					self.stop_event.wait(max(0, 1 / SYNC_FPS - (time.monotonic() - frame_start)))
+		except (OSError, hidpp.HidppError) as error:
+			print(f'lightsync: synchronized RGB stopped: {error}', flush=True)
+
+
 class Runner:
 	"""Used by the engine: one Visualizer per connected keyboard that has the effect on."""
 	CHECK_EVERY = 10.0
 
 	def __init__(self):
 		self.running = {}         # device id -> (Visualizer, settings)
+		self.sync_enabled = False
+		self.synchronized = None
 		self.last = 0.0
 		self.mtime = None
 
-	def due(self, now):
+	def due(self, now, synchronize=False):
 		try:
 			mtime = os.stat(FILE).st_mtime
 		except OSError:
 			mtime = None
 		changed, self.mtime = mtime != self.mtime, mtime
-		return changed or now - self.last >= self.CHECK_EVERY
+		return changed or synchronize != self.sync_enabled or now - self.last >= self.CHECK_EVERY
 
-	def check(self, now):
+	def check(self, now, synchronize=False):
 		import devices
 		self.last = now
+		self.sync_enabled = synchronize
 		wanted = {m: s for m, s in load().items() if s.get('effect') in ('audio', 'screen') + ANIMATED}
-		if not wanted and not self.running:
+		if not wanted and not self.running and not synchronize and not self.synchronized:
 			return
 		present = {d.id: d for d in devices.discover()}
+		by_model = {d.model.key: d for d in present.values()}
+		pair = tuple(by_model[m] for m in SYNC_MODELS if m in by_model) if synchronize else ()
+		if len(pair) != len(SYNC_MODELS):
+			pair = ()
+		if self.synchronized and (self.synchronized.devices != pair or not self.synchronized.thread.is_alive()):
+			self.synchronized.stop()
+			self.synchronized = None
+		if pair:
+			for model in SYNC_MODELS:
+				wanted.pop(model, None)
 		for dev_id in tuple(self.running):
 			self._maybe_stop(dev_id, present.get(dev_id), wanted)
+		if pair and not self.synchronized:
+			self.synchronized = SynchronizedCycle(pair)
+			self.synchronized.start()
 		for dev_id, d in present.items():
 			if d.model.key in wanted and dev_id not in self.running:
 				self._start(dev_id, d, wanted[d.model.key])
@@ -755,6 +895,9 @@ class Runner:
 			print(f'engine: {settings["effect"]} LIGHTSYNC on {device.name}', flush=True)
 
 	def stop(self):
+		if self.synchronized:
+			self.synchronized.stop()
+			self.synchronized = None
 		for v, _settings in self.running.values():
 			v.stop()
 		self.running.clear()

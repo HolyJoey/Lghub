@@ -309,11 +309,12 @@ class Engine:
 			self.inputs.check()
 		if self.games.due(now):
 			self.game = self.games.check(now)
+		sync_rgb = self.config.get('sync_rgb', False)
 		if self.restorer.due(now):
-			self.restorer.check(now)
-		if self.lightsync.due(now):
-			self.lightsync.check(now)
+			self.restorer.check(now, sync_rgb=sync_rgb)
 		plugged = self.hid.changed()
+		if self.lightsync.due(now, sync_rgb) or (plugged and sync_rgb):
+			self.lightsync.check(now, sync_rgb)
 		if plugged or self.battery.due(now):
 			self.battery.check(now)
 			if plugged:   # read again once a receiver's mouse has connected, not at the next 5-minute check

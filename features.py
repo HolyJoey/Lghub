@@ -1,6 +1,7 @@
 """HID++ 2.0 features shared by keyboards, headsets, speakers and wireless devices: battery,
 lighting zones, brightness. Every function talks to the device; call from a worker thread."""
 import struct
+import time
 from dataclasses import dataclass, field
 
 import battery_model
@@ -102,15 +103,16 @@ EFFECTS = {0: 'Off', 1: 'Fixed', 2: 'Pulse', 3: 'Color cycle', 4: 'Color wave', 
            22: 'Color wave (smooth)', 23: 'Ripple (smooth)', 24: 'Signature', 25: 'Signature (idle)',
            26: 'Signature (built in)', 27: 'Signature (built in, idle)', 28: 'Key travel glow'}
 FIXED, PULSE, CYCLE, COLOR_WAVE, BREATHING, RIPPLE = 1, 2, 3, 4, 10, 11
+CYCLE_SMOOTH, WAVE_SMOOTH, RIPPLE_SMOOTH = 21, 22, 23
 SIGNATURE_FRAME = (15, 16)
 TWO_COLOR = (17, 18, 24, 25)            # G HUB's DualColor: Pulsar Point, Neutron Null, signature
 SIGNATURE_STYLES = (24, 25)              # ... whose last byte picks the style
 KEY_TRAVEL_GLOW = 28
-NEEDS_COLOR = {FIXED, PULSE, BREATHING, RIPPLE, KEY_TRAVEL_GLOW} | set(TWO_COLOR)
+NEEDS_COLOR = {FIXED, PULSE, BREATHING, RIPPLE, RIPPLE_SMOOTH, KEY_TRAVEL_GLOW} | set(TWO_COLOR)
 NEEDS_COLOR2 = {KEY_TRAVEL_GLOW} | set(TWO_COLOR)
-NEEDS_SPEED = {PULSE, CYCLE, COLOR_WAVE, BREATHING, RIPPLE} | set(SIGNATURE_FRAME)
+NEEDS_SPEED = {PULSE, CYCLE, COLOR_WAVE, BREATHING, RIPPLE, CYCLE_SMOOTH, WAVE_SMOOTH} | set(SIGNATURE_FRAME)
 TWO_COLOR_PERIOD = 50     # ms: G HUB's default for these (the G515's defaults_override.json); no setting of ours
-NEEDS_BRIGHTNESS = {PULSE, CYCLE, COLOR_WAVE, BREATHING} | set(SIGNATURE_FRAME) | set(TWO_COLOR)
+NEEDS_BRIGHTNESS = {PULSE, CYCLE, COLOR_WAVE, BREATHING, CYCLE_SMOOTH, WAVE_SMOOTH} | set(SIGNATURE_FRAME) | set(TWO_COLOR)
 # G HUB's ColorWave directions (1-8) and signature styles (its SignatureAlgorithmicEffect types)
 DIRECTIONS = {1: 'Horizontal', 2: 'Vertical', 3: 'Center out', 4: 'Inward', 5: 'Outward',
               6: 'Reverse horizontal', 7: 'Reverse vertical', 8: 'Center in'}
@@ -178,8 +180,12 @@ def effect_params(effect_id, color=(255, 255, 255), period=3000, brightness=100,
 		data = bytes([0, 0, 0, 0, 0, hi, lo, brightness])
 	elif effect_id == COLOR_WAVE:            # the period's two bytes are split around direction and brightness
 		data = bytes([0, 0, 0, 0, 0, 0, lo, direction, brightness, hi])
+	elif effect_id in (CYCLE_SMOOTH, WAVE_SMOOTH):
+		data = bytes([0, 255, 0, 0, 0, 0, hi, lo, brightness, direction if effect_id == WAVE_SMOOTH else 0])
 	elif effect_id == RIPPLE:
 		data = bytes([r, g, b, 0, hi, lo])
+	elif effect_id == RIPPLE_SMOOTH:
+		data = bytes([r, g, b, 255, 0, 0, 0, 50])
 	elif effect_id in TWO_COLOR:
 		data = bytes([r, g, b, *color2, *struct.pack('>H', TWO_COLOR_PERIOD), brightness,
 		              style if effect_id in SIGNATURE_STYLES else 0])
@@ -218,6 +224,35 @@ def set_effect(dev, zone, effect_index, params, persist=True, feature=COLOR_LED_
 		dev.call(feature, 1, bytes([zone, effect_index]) + params + b'\x01')
 		return
 	dev.call(feature, 3, bytes([zone, effect_index]) + params + bytes([1 if persist else 0]))
+
+
+def _retry_rgb(operation):
+	"""Retry a volatile lighting command after transient HID++ busy or missing replies."""
+	for attempt in range(3):
+		try:
+			return operation()
+		except hidpp.HidppError as error:
+			if attempt == 2 or not (isinstance(error, hidpp.NoReply) or error.code == 8):
+				raise
+			time.sleep(.06)
+
+
+def set_controlled_rgb_effect(dev, zone, effect_index, params):
+	"""Take software control before applying a live 0x8071 effect, restoring ownership on failure."""
+	control = _retry_rgb(lambda: dev.call(RGB_EFFECTS, 5, b'\0'))[1:3]
+	claim = control[0] & 3 != 3
+	try:
+		if claim:
+			_retry_rgb(lambda: dev.call(RGB_EFFECTS, 5, bytes([1, control[0] | 3, control[1]])))
+		# Effect flag 0x01 updates the volatile RGB setting on 0x8071.
+		_retry_rgb(lambda: set_effect(dev, zone, effect_index, params, feature=RGB_EFFECTS))
+	except (OSError, hidpp.HidppError):
+		if claim:
+			try:
+				dev.call(RGB_EFFECTS, 5, b'\x01' + control)
+			except (OSError, hidpp.HidppError):
+				pass
+		raise
 
 
 # --- polar pattern (0x8330, Yeti mics) -----------------------------------------------------
@@ -335,9 +370,15 @@ def set_color_temperature(dev, kelvin):
 # decoded yet). Actuation points and rapid-trigger sensitivity per key live in the onboard profile
 # (0x8101 / 0x8102), not here.
 def analog_switches(dev):
-	"""{'rapid_trigger': bool, 'key_priority': bool}."""
-	return {'rapid_trigger': bool(dev.call(ANALOG_KEYS, 1)[0] & 1),
-	        'key_priority': bool(dev.call(ANALOG_KEYS, 4)[0] & 1)}
+	"""Read the switches implemented by this firmware."""
+	switches = {}
+	for key, function in (('rapid_trigger', 1), ('key_priority', 4)):
+		try:
+			switches[key] = bool(dev.call(ANALOG_KEYS, function)[0] & 1)
+		except hidpp.HidppError as error:
+			if error.code not in (7, 9):  # invalid function, unsupported
+				raise
+	return switches
 
 
 def set_rapid_trigger(dev, on):
