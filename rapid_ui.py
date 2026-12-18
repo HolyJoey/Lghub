@@ -7,6 +7,7 @@ import threading
 from gi.repository import Adw, Gdk, GLib, Graphene, Gtk
 
 import analog_keys
+import depots
 import devices
 import features
 import hidpp
@@ -27,7 +28,7 @@ THRESHOLD = (.97, .71, .34)
 
 
 def _mm(value):
-	return f'{value / 10:.1f}'.replace('.', ',') + ' mm'
+	return f'{value / 10:.1f} mm'
 
 
 class TravelStream:
@@ -84,10 +85,10 @@ class ActuationPage(Gtk.Box):
 		self.sampling = None
 		self.samples = deque([0] * SAMPLES, maxlen=SAMPLES)
 		self.bounds = (0, 0, 1, 1)
-		self.profile = label('Lese das aktive Geräteprofil …', ['muted'], wrap=True)
-		self.reload = button_widget('Neu laden', ['ghost'], self._reload)
-		self.save = button_widget('Auf Tastatur speichern', ['apply'], self._confirm_save)
-		self.append(page_header('Betätigungspunkt', 'Magnetische Schalter im aktiven Geräteprofil einstellen.',
+		self.profile = label('Reading the active onboard profile…', ['muted'], wrap=True)
+		self.reload = button_widget('Reload', ['ghost'], self._reload)
+		self.save = button_widget('Save to keyboard', ['apply'], self._confirm_save)
+		self.append(page_header('Actuation', 'Configure magnetic switches in the active onboard profile.',
 		                        self.reload, self.save))
 		self.append(self.profile)
 
@@ -95,28 +96,28 @@ class ActuationPage(Gtk.Box):
 		keyboard = box(spacing=10, hexpand=True)
 		tools = box(Gtk.Orientation.HORIZONTAL, 8)
 		tools.append(button_widget('WASD', ['ghost'], lambda: self._select(WASD)))
-		tools.append(button_widget('Alle Tasten', ['ghost'], lambda: self._select(self.key_names)))
-		tools.append(button_widget('Auswahl leeren', ['ghost'], lambda: self._select(set())))
+		tools.append(button_widget('All keys', ['ghost'], lambda: self._select(self.key_names)))
+		tools.append(button_widget('Clear selection', ['ghost'], lambda: self._select(set())))
 		keyboard.append(tools)
 		self.map_area = Gtk.DrawingArea(content_height=208, vexpand=True)
 		self.map_area.set_draw_func(self._draw_keys)
-		self.map_area.set_tooltip_text('Klick wählt eine Taste. Strg- oder Umschalt-Klick ändert die Mehrfachauswahl.')
+		self.map_area.set_tooltip_text('Click a key to select it. Ctrl-click or Shift-click to toggle additional keys.')
 		click = Gtk.GestureClick()
 		click.connect('pressed', self._click)
 		self.map_area.add_controller(click)
 		keyboard.append(self.map_area)
-		self.selection = label('Standardwert für Tasten ohne Einzelwert', ['muted'], wrap=True)
-		self.live = label('Verbinde mit dem Live-Sensor …', ['muted', 'small'], wrap=True)
+		self.selection = label('Default for keys without an individual setting', ['muted'], wrap=True)
+		self.live = label('Connecting to the live sensor…', ['muted', 'small'], wrap=True)
 		keyboard.append(self.selection)
 		keyboard.append(self.live)
-		keyboard.append(label('Zahlen auf den Tasten zeigen den Auslösepunkt in mm. Violette Punkte markieren Rapid Trigger.',
+		keyboard.append(label('Numbers on the keys show actuation points in mm. Purple dots indicate Rapid Trigger.',
 		                      ['muted', 'small'], wrap=True))
 		editor.append(keyboard)
 		editor.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL))
 
 		travel = box(spacing=7)
-		travel.append(label('Tastenweg', ['section-title']))
-		travel.append(label('Auslösepunkt beim ersten Druck', ['small', 'muted'], wrap=True, max_width_chars=23))
+		travel.append(label('Key travel', ['section-title']))
+		travel.append(label('Initial actuation point', ['small', 'muted'], wrap=True, max_width_chars=23))
 		gauge = box(Gtk.Orientation.HORIZONTAL, 0)
 		self.slider = Gtk.Scale.new_with_range(Gtk.Orientation.VERTICAL, 1, 40, 1)
 		self.slider.add_css_class('rapid-travel')
@@ -124,14 +125,14 @@ class ActuationPage(Gtk.Box):
 		self.slider.set_value(10)
 		self.slider.set_draw_value(False)
 		self.slider.set_round_digits(0)
-		self.slider.update_property([Gtk.AccessibleProperty.LABEL], ['Auslösepunkt in Zehntelmillimetern'])
+		self.slider.update_property([Gtk.AccessibleProperty.LABEL], ['Actuation point in tenths of a millimetre'])
 		self.slider.connect('value-changed', self._edit)
 		self.meter = Gtk.DrawingArea(content_width=115)
 		self.meter.set_draw_func(self._draw_meter)
 		gauge.append(self.slider)
 		gauge.append(self.meter)
 		travel.append(gauge)
-		self.value = label('Profilstandard  ' + _mm(10), ['small'], wrap=True, max_width_chars=21)
+		self.value = label('Profile default  ' + _mm(10), ['small'], wrap=True, max_width_chars=21)
 		self.live_value = label('Live  ' + _mm(0), ['small'])
 		self.live_threshold = label(' ', ['warn', 'small'])
 		self.rapid_readout = label('', ['small'], wrap=True, max_width_chars=23)
@@ -144,34 +145,34 @@ class ActuationPage(Gtk.Box):
 
 		rapid = box(spacing=9, css=['card'])
 		rapid.append(label('Rapid Trigger', ['section-title']))
-		rapid.append(label('Diese Empfindlichkeit gilt beim Anheben und erneuten Drücken nach dem ersten Auslösen.',
+		rapid.append(label('This sensitivity applies when lifting and pressing a key again after initial actuation.',
 		                   ['muted', 'small'], wrap=True))
 		rapid_tools = box(Gtk.Orientation.HORIZONTAL, 8)
-		self.rapid_assignment = Gtk.CheckButton(label='Rapid Trigger für Auswahl')
+		self.rapid_assignment = Gtk.CheckButton(label='Rapid Trigger for selection')
 		self.rapid_assignment.connect('toggled', self._toggle_rapid_assignment)
 		rapid_tools.append(self.rapid_assignment)
 		self.rapid_sensitivity = box(Gtk.Orientation.HORIZONTAL, 8)
-		self.rapid_sensitivity.append(label('Rapid-Trigger-Empfindlichkeit (mm)', ['small']))
+		self.rapid_sensitivity.append(label('Rapid Trigger sensitivity (mm)', ['small']))
 		self.rapid_distance = Gtk.SpinButton.new_with_range(.1, 4.0, .1)
 		self.rapid_distance.set_digits(1)
 		self.rapid_distance.set_value(.5)
 		self.rapid_distance.set_snap_to_ticks(True)
-		self.rapid_distance.update_property([Gtk.AccessibleProperty.LABEL], ['Rapid-Trigger-Empfindlichkeit in Millimetern'])
+		self.rapid_distance.update_property([Gtk.AccessibleProperty.LABEL], ['Rapid Trigger sensitivity in millimetres'])
 		self.rapid_distance.connect('value-changed', self._edit_rapid_distance)
 		self.rapid_sensitivity.append(self.rapid_distance)
 		rapid_tools.append(self.rapid_sensitivity)
 		rapid.append(rapid_tools)
-		self.rapid_master = Gtk.CheckButton(label='Profilweiter Hauptschalter')
+		self.rapid_master = Gtk.CheckButton(label='Enable Rapid Trigger for this profile')
 		self.rapid_master.connect('toggled', self._toggle_rapid_master)
 		rapid.append(self.rapid_master)
-		self.rapid_selection = label('Wähle Tasten für Rapid Trigger aus.', ['muted', 'small'], wrap=True)
+		self.rapid_selection = label('Select keys to configure Rapid Trigger.', ['muted', 'small'], wrap=True)
 		rapid.append(self.rapid_selection)
-		self.rapid_preview = button_widget('Bis zum Profilwechsel anwenden', ['ghost'], self._preview_rapid)
+		self.rapid_preview = button_widget('Apply until profile changes', ['ghost'], self._preview_rapid)
 		self.rapid_preview.set_halign(Gtk.Align.START)
 		rapid.append(self.rapid_preview)
 		self.append(rapid)
 
-		self.diagnostics = Gtk.Expander(label='Diagnose · Tastenweg über die Zeit', css_classes=['card'])
+		self.diagnostics = Gtk.Expander(label='Diagnostics · Key travel over time', css_classes=['card'])
 		self.chart = Gtk.DrawingArea(content_height=185)
 		self.chart.set_draw_func(self._draw_chart)
 		self.diagnostics.set_child(self.chart)
@@ -181,7 +182,7 @@ class ActuationPage(Gtk.Box):
 		self._refresh_controls()
 
 	def _mapped(self, *_):
-		self.live.set_label('Verbinde mit dem Live-Sensor …')
+		self.live.set_label('Connecting to the live sensor…')
 		self._refresh_travel()
 		if not self.loading and (self.snapshot is None or not self.save.get_sensitive()):
 			self._load()
@@ -198,7 +199,7 @@ class ActuationPage(Gtk.Box):
 			return
 		self.stream_online = False
 		self.current = REST
-		self.live.set_label('Verbinde mit dem Live-Sensor …')
+		self.live.set_label('Connecting to the live sensor…')
 		self._refresh_travel()
 		if self.stream:
 			self.stream.stop.set()
@@ -233,7 +234,7 @@ class ActuationPage(Gtk.Box):
 			self.stream_online = False
 			self.current = REST
 			self._refresh_travel()
-			self.live.set_label(f'Live-Tastenweg konnte nicht gelesen werden. {message}')
+			self.live.set_label(f'Could not read live key travel. {message}')
 
 	def _stream_finished(self, stream):
 		if self.stream is not stream:
@@ -273,23 +274,23 @@ class ActuationPage(Gtk.Box):
 		threshold = self._threshold()
 		selected_threshold = self._selection_threshold()
 		if not self.selected:
-			threshold_text = 'Profilstandard  ' + _mm(self.new_default)
+			threshold_text = 'Profile default  ' + _mm(self.new_default)
 		elif selected_threshold is None:
-			threshold_text = 'Auswahl  ·  verschiedene Auslösepunkte'
+			threshold_text = 'Selection  ·  mixed actuation points'
 		else:
-			threshold_text = 'Auswahl  ' + _mm(selected_threshold)
-		self.value.set_label(f'Entwurf · {threshold_text}' if self._actuation_edited() else threshold_text)
+			threshold_text = 'Selection  ' + _mm(selected_threshold)
+		self.value.set_label(f'Unsaved · {threshold_text}' if self._actuation_edited() else threshold_text)
 		self.live_value.set_label('Live  ' + (_mm(depth) if self.stream_online else '—'))
-		self.live_threshold.set_label(f'{self.key_names.get(key, "Taste")} · Schwelle {_mm(threshold)}'
+		self.live_threshold.set_label(f'{self.key_names.get(key, "Key")} · threshold {_mm(threshold)}'
 		                              if key is not None else ' ')
 		if self.stream_online:
 			if key is not None:
-				reached = ' · Eingestellte Schwelle erreicht' if self.snapshot and depth >= threshold else ''
-				self.live.set_label(f'{self.key_names.get(key, "Taste")}  {_mm(depth)}{reached}')
+				reached = ' · configured threshold reached' if self.snapshot and depth >= threshold else ''
+				self.live.set_label(f'{self.key_names.get(key, "Key")}  {_mm(depth)}{reached}')
 			elif self.current[0] is not None:
-				self.live.set_label('Drücke für die Messung eine ausgewählte Taste.')
+				self.live.set_label('Press a selected key to measure its travel.')
 			else:
-				self.live.set_label('Drücke eine Taste langsam, um ihren Weg zu messen.')
+				self.live.set_label('Slowly press a key to measure its travel.')
 		self.meter.queue_draw()
 		self.map_area.queue_draw()
 		self._refresh_rapid_readout()
@@ -299,19 +300,19 @@ class ActuationPage(Gtk.Box):
 		if self.snapshot is None:
 			text = 'Rapid Trigger  …'
 		elif not self.rapid_master.get_active():
-			text = 'Rapid Trigger  aus'
+			text = 'Rapid Trigger  off'
 		elif key is None and not self.selected:
-			text = f'Rapid Trigger  ·  {len(self.rapid_values)} Tasten'
+			text = f'Rapid Trigger  ·  {len(self.rapid_values)} keys'
 		else:
 			keys = self.selected if key is None else {key}
 			values = {self.rapid_values.get(k) for k in keys}
 			if values == {None}:
-				text = 'Rapid Trigger  aus'
+				text = 'Rapid Trigger  off'
 			elif len(values) == 1:
 				text = 'Rapid Trigger  ' + _mm(next(iter(values)))
 			else:
-				text = 'Rapid Trigger  ·  gemischt'
-		self.rapid_readout.set_label(f'Entwurf · {text}' if self._rapid_edited() else text)
+				text = 'Rapid Trigger  ·  mixed'
+		self.rapid_readout.set_label(f'Unsaved · {text}' if self._rapid_edited() else text)
 
 	def _device_job(self, operation):
 		with closing(devices.open_hidpp(self.device)) as dev:
@@ -326,23 +327,29 @@ class ActuationPage(Gtk.Box):
 			layout_code = dev.call(0x4540, 0)[0] if dev.has(0x4540) else None
 			return storage.read_active(dev), features.control_list(dev), layout_code
 
-		self.worker.submit(lambda: self._device_job(read), self._loaded, self._error)
+		def read_with_layout():
+			snapshot, cids, layout_code = self._device_job(read)
+			model = self.device.model.key
+			if layout_code == 4:
+				model += '_iso'
+			depots.fetch_metadata(model)
+			layout = perkey.load_layout(model)
+			if not layout:
+				raise OSError('Could not load the keyboard layout. Check your connection and reload.')
+			return snapshot, cids, model, layout
+
+		self.worker.submit(read_with_layout, self._loaded, self._error)
 
 	def _loaded(self, result):
-		self.snapshot, cids, layout_code = result
+		self.snapshot, cids, model, layout = result
 		self._install_snapshot(self.snapshot)
-		model = self.device.model.key
-		if layout_code == 4 and perkey.load_layout(f'{model}_iso'):
-			model += '_iso'
-		layout = perkey.load_layout(model)
 		usages = analog_keys.cid_usages(model)
 		by_usage = {}
 		for i, cid in enumerate(cids):
 			if i != 0x47 and i in storage.PAIR_IDS and cid in usages:
 				by_usage.setdefault(usages[cid], i)
-		if layout:
-			self.keys = [(by_usage[key], KEY_LABELS.get(key, mouse.KEY_NAMES.get(key, str(key))), x, y, w, h)
-			             for group, key, x, y, w, h in layout[2] if group == 'PERKEY_KEYBOARD' and key in by_usage]
+		self.keys = [(by_usage[key], KEY_LABELS.get(key, mouse.KEY_NAMES.get(key, str(key))), x, y, w, h)
+		             for group, key, x, y, w, h in layout[2] if group == 'PERKEY_KEYBOARD' and key in by_usage]
 		self.key_names = {key: name for key, name, *_ in self.keys}
 		if self.keys:
 			self.bounds = (min(x for _, _, x, _, _, _ in self.keys), min(y for _, _, _, y, _, _ in self.keys),
@@ -357,7 +364,7 @@ class ActuationPage(Gtk.Box):
 		self.rapid_values = dict(snapshot.rapid_values)
 		self.rapid_master.set_active(snapshot.rapid_enabled)
 		self.loading = False
-		self.profile.set_label(f'Aktives Geräteprofil {snapshot.active}  ·  Fn + F{snapshot.active + 1}')
+		self.profile.set_label(f'Active onboard profile {snapshot.active}  ·  Fn + F{snapshot.active + 1}')
 		self._select(self.selected)
 
 	def _error(self, error):
@@ -376,12 +383,12 @@ class ActuationPage(Gtk.Box):
 			self.selecting = False
 		count = len(self.selected)
 		if count == 1:
-			name = self.key_names.get(next(iter(self.selected)), 'Taste')
-			self.selection.set_label(f'Ausgewählte Taste  {name}')
+			name = self.key_names.get(next(iter(self.selected)), 'Key')
+			self.selection.set_label(f'Selected key  {name}')
 		elif count:
-			self.selection.set_label(f'{count} Tasten ausgewählt')
+			self.selection.set_label(f'{count} keys selected')
 		else:
-			self.selection.set_label('Standardwert für Tasten ohne Einzelwert')
+			self.selection.set_label('Default for keys without an individual setting')
 		rapid = {self.rapid_values[key] for key in self.selected & self.rapid_values.keys()}
 		self.updating_rapid = True
 		try:
@@ -440,7 +447,7 @@ class ActuationPage(Gtk.Box):
 		if keys == WASD:
 			return 'WASD'
 		if len(keys) > 6:
-			return f'{len(keys)} Tasten'
+			return f'{len(keys)} keys'
 		return ', '.join(sorted(self.key_names.get(key, str(key)) for key in keys))
 
 	def _actuation_edited(self):
@@ -476,16 +483,16 @@ class ActuationPage(Gtk.Box):
 			parts = []
 			if assigned:
 				values = {self.rapid_values[key] for key in assigned}
-				sensitivity = _mm(next(iter(values))) if len(values) == 1 else 'unterschiedliche Empfindlichkeiten'
+				sensitivity = _mm(next(iter(values))) if len(values) == 1 else 'mixed sensitivities'
 				parts.append(f'{self._key_list(assigned)} · Rapid Trigger {sensitivity}')
 				if not self.rapid_master.get_active():
-					parts.append('Hauptschalter aus')
+					parts.append('Disabled for this profile')
 			if unassigned := scope - assigned:
-				parts.append(f'{self._key_list(unassigned)} · Rapid Trigger aus')
+				parts.append(f'{self._key_list(unassigned)} · Rapid Trigger off')
 			detail = '  |  '.join(parts)
 		else:
-			detail = 'Keine Tasten für Rapid Trigger zugewiesen.'
-		status = 'Entwurf · ' if rapid_changed else 'Gespeichert · ' if self.snapshot else ''
+			detail = 'No keys assigned to Rapid Trigger.'
+		status = 'Unsaved · ' if rapid_changed else 'Saved · ' if self.snapshot else ''
 		self.rapid_selection.set_label(status + detail)
 		self.rapid_preview.set_sensitive(editable and rapid_changed)
 		self.save.set_sensitive(editable and (self._actuation_edited() or rapid_changed))
@@ -503,13 +510,13 @@ class ActuationPage(Gtk.Box):
 		self.loading = False
 		self._refresh_controls()
 		self._restart_stream()
-		self.win.toast('Rapid Trigger bis zum Profilwechsel auf die Tastatur angewendet.')
+		self.win.toast('Rapid Trigger applied until the profile changes.')
 
 	def _confirm_save(self):
-		dialog = Adw.AlertDialog(heading=f'Geräteprofil {self.snapshot.active} speichern?',
-		                        body='Die eingestellten Auslösepunkte und Rapid-Trigger-Werte werden auf der Tastatur gespeichert.')
-		dialog.add_response('cancel', 'Abbrechen')
-		dialog.add_response('save', 'Speichern')
+		dialog = Adw.AlertDialog(heading=f'Save onboard profile {self.snapshot.active}?',
+		                        body='The configured actuation points and Rapid Trigger values will be saved on the keyboard.')
+		dialog.add_response('cancel', 'Cancel')
+		dialog.add_response('save', 'Save')
 		dialog.set_response_appearance('save', Adw.ResponseAppearance.SUGGESTED)
 		dialog.set_default_response('cancel')
 		dialog.set_close_response('cancel')
@@ -521,7 +528,7 @@ class ActuationPage(Gtk.Box):
 		rapid_on, rapid_values = self.rapid_master.get_active(), dict(self.rapid_values)
 		self.loading = True
 		self._refresh_controls()
-		self.profile.set_label('Sichere das Profil und speichere die Einstellungen …')
+		self.profile.set_label('Backing up the profile and saving the settings…')
 		self.worker.submit(lambda: self._device_job(partial(self._write, observed, default, overrides, rapid_on, rapid_values)),
 		                   self._saved, self._error)
 
@@ -541,9 +548,9 @@ class ActuationPage(Gtk.Box):
 		self._refresh_controls()
 		self._restart_stream()
 		if active:
-			self.win.toast('Einstellungen auf der Tastatur gespeichert und durch Auslesen geprüft.')
+			self.win.toast('Settings saved on the keyboard and verified by reading them back.')
 		else:
-			self.win.toast('Auf der Tastatur gespeichert. Wähle das Profil mit seiner Fn-Tastenkombination erneut.')
+			self.win.toast('Saved on the keyboard. Select the profile again using its Fn shortcut.')
 
 	def _transform(self, width, height):
 		x0, y0, x1, y1 = self.bounds
@@ -672,4 +679,4 @@ class ActuationPage(Gtk.Box):
 		cr.set_line_width(2)
 		cr.stroke()
 		cr.move_to(left, height - 7)
-		cr.show_text(f'Aktuell {_mm(self.samples[-1])}   ·   Spitze {_mm(max(self.samples))}   ·   letzte 4 s')
+		cr.show_text(f'Current {_mm(self.samples[-1])}   ·   Peak {_mm(max(self.samples))}   ·   last 4 s')

@@ -44,7 +44,7 @@ class GenericView(Gtk.Box):
 			from rapid_ui import ActuationPage
 			self.actuation = ActuationPage(win, device)
 			self.stack.add_named(scrolled(self.actuation), 'actuation')
-			self._add_nav('actuation', 'Betätigungspunkt', 'input-keyboard-symbolic')
+			self._add_nav('actuation', 'Actuation', 'input-keyboard-symbolic')
 		if device.model.type == 'headset' and self._centurion(device) and perkey_ui.load_layout(device.model.key):
 			self.perkey = perkey_ui.PerKeyPage(win, device, self._apply_perkey)   # its LEDs over 0x0620
 			self.stack.add_named(scrolled(self.perkey), 'perkey')

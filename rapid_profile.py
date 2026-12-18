@@ -209,11 +209,11 @@ def apply_rapid_live(dev, observed, enabled, values):
 		raise ValueError('Rapid Trigger sensitivity must be between 0.1 and 4.0 mm.')
 	current = read_active(dev)
 	if (current.active, current.directory) != (observed.active, observed.directory):
-		raise OSError('Das Geräteprofil wurde gewechselt. Lade es neu, bevor du den Entwurf anwendest.')
+		raise OSError('The onboard profile changed. Reload it before applying your settings.')
 	data = _serialize(dict(sorted(values.items())))
 	_stage(dev, data)
 	if _active(dev) != observed.active:
-		raise OSError('Das Geräteprofil wurde gewechselt. Lade es neu, bevor du den Entwurf anwendest.')
+		raise OSError('The onboard profile changed. Reload it before applying your settings.')
 	previous = bool(dev.call(ANALOG, 1)[0] & 1)
 	dev.call(ANALOG, 2, bytes([int(enabled)]))
 	# File 1, operation 2 applies the staged 0x1B08 table without writing a flash sector.
@@ -224,7 +224,7 @@ def apply_rapid_live(dev, observed, enabled, values):
 			dev.call(ANALOG, 2, bytes([int(previous)]))
 		raise
 	if bool(dev.call(ANALOG, 1)[0] & 1) != enabled:
-		raise OSError('Die Tastatur hat den Rapid-Trigger-Hauptschalter nicht übernommen.')
+		raise OSError('The keyboard did not apply the Rapid Trigger switch.')
 
 
 def _plan_table(dev, snapshot, entries, raw, offset, table, data):

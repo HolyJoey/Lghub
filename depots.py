@@ -153,6 +153,7 @@ DEPOTS = {
 	'pro_x_r_wireless_mouse': 'addb6dcb-9c2f-4a75-8fd3-38f88abbd825/7044b939-ba7b-440a-95ec-c65f8d6b9fb5.depot',
 	'pro_x_tkl': 'a454bc0d-58bf-4258-a9c7-264ac8868c37/e58b079f-3ef0-4124-91e1-99366841bd83.depot',
 	'pro_x_tkl_rapid': 'ee7d1d97-0dd1-4351-8bfb-6d5591b6eb05/449086f0-92c0-457c-8792-621fbac55f29.depot',
+	'pro_x_tkl_rapid_iso': 'd5f8924b-2b43-403c-beab-54acbdb4ff3e/0c92b621-d5c3-4bac-a159-3234d7dede93.depot',
 	'pro_x_wireless_mouse': 'd030e817-392a-4099-b03e-0ae67e94503c/pro_x_wireless_mouse.depot',
 	'reach': '025840c8-f3de-40a7-a74f-8d290686171f/c77b8df5-8f33-45c1-9cbc-0db7a9d34b20.depot',
 	'streamcam': '3b7cd140-3b80-415f-b75f-74eccbb196d6/streamcam.depot',
@@ -402,9 +403,12 @@ def fetch_metadata(model):
 		print(f'lghub: no layout for {model}: {e}', flush=True)
 		return None
 	os.makedirs(store.IMAGE_DIR, exist_ok=True)
-	with open(path + '.tmp', 'wb') as f:
-		f.write(data)
-	os.replace(path + '.tmp', path)
+	# The device page and the picture worker may both ask for this layout.
+	with tempfile.TemporaryDirectory(dir=store.IMAGE_DIR) as tmp:
+		staged = os.path.join(tmp, 'metadata.json')
+		with open(staged, 'wb') as f:
+			f.write(data)
+		os.replace(staged, path)
 	return path
 
 

@@ -413,7 +413,7 @@ class SettingsPanel(Gtk.Box):
 					dev.call(perkey.HOST_MODE, perkey.HM_SET_STATE, bytes([1]))
 					perkey.apply_host_mode(dev, colors, persist=True, light_map=light_map)
 				else:
-					perkey.apply(dev, colors, light_map=light_map)
+					perkey.apply(dev, colors, persist=model != lightsync.RAPID_KEYBOARD, light_map=light_map)
 				lightsync.save_keyboard_effect(model)
 			self._do(send)
 
@@ -692,7 +692,7 @@ class SettingsPanel(Gtk.Box):
 
 	def _analog_card(self, info):
 		rapid_editor = self.device.usb_id == '046d:c35b'
-		hint = ('Auslösepunkte und Rapid Trigger findest du unter „Betätigungspunkt“.'
+		hint = ('Configure actuation points and Rapid Trigger on the Actuation page.'
 		        if rapid_editor else 'Switches G HUB offers for keyboards with analog (magnetic) keys.')
 		c = card('Analog keys', hint)
 		for key, title, setter in (('rapid_trigger', 'Rapid trigger', features.set_rapid_trigger),

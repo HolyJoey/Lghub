@@ -245,7 +245,7 @@ def set_controlled_rgb_effect(dev, zone, effect_index, params):
 		if claim:
 			_retry_rgb(lambda: dev.call(RGB_EFFECTS, 5, bytes([1, control[0] | 3, control[1]])))
 		# Effect flag 0x01 updates the volatile RGB setting on 0x8071.
-		_retry_rgb(lambda: set_effect(dev, zone, effect_index, params, feature=RGB_EFFECTS))
+		_retry_rgb(lambda: dev.call(RGB_EFFECTS, 1, bytes([zone, effect_index]) + params + b'\x01'))
 	except (OSError, hidpp.HidppError):
 		if claim:
 			try:

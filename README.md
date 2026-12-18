@@ -118,8 +118,15 @@ portal on GNOME and KDE, which asks once; that needs GStreamer's PipeWire plugin
 numbers and settings, including newer keyboards' two-colour Signature styles), brightness, report
 rate, Fn keys, game mode (also on the newer keyboards), full key customization on / off, the onboard profile's stored macros and key assignments (read only), Easy-Switch, power-saving and power-off timers, angle snapping, sidetone, on-board memory and battery. Analog keyboards (PRO X TKL RAPID, G515 RAPID and the
 like) get G HUB's rapid trigger and key priority switches, and show their onboard profile's actuation
-point, each key's own actuation and rapid-trigger values by key name, and key-priority pairs (read only
-until a write is checked on one of these keyboards). Devices with a USB sound card (headsets,
+point, each key's own actuation and rapid-trigger values by key name, and key-priority pairs.
+The PRO X TKL RAPID also has an Actuation page for setting the initial actuation point and
+Rapid Trigger sensitivity independently per key, from 0.1 to 4.0 mm, with multi-key selection
+and a live gauge for the furthest-travelled switch. Settings are saved to the active onboard user
+profile after confirmation, with a local backup and readback verification. Other analog keyboard
+models retain the read-only onboard profile view. The RAPID's selected zone lighting effect is
+saved in Lghub and reapplied on USB reconnection without rewriting the onboard profile.
+Settings → Lighting also offers one synchronized colour cycle for the PRO X TKL RAPID and G502 HERO.
+Devices with a USB sound card (headsets,
 speakers, Yeti mics) also get its controls. Yetis also get their own mute, gain, headphone level and mic monitoring over HID++ (and the Yeti 2 its screen's brightness and orientation),
 as G HUB sets them. Litra lights get on / off, brightness and colour temperature (HID++ 0x1990, as G HUB sets them).
 
@@ -273,7 +280,7 @@ simulator. The webcam screenshot is a real camera.
 - 0.9.9 has everything that can be built without the devices; 1.0 comes after checks on real hardware
   (what needs checking: [TODO.md](TODO.md#towards-10)).
 - Still open, compared with G HUB: changing what's stored in a keyboard's onboard profile (key assignments,
-  macros, per-key actuation: Lghub reads them; writing waits for a check on a keyboard), a few newer-headset
+  macros, and per-key actuation on analog keyboards other than the PRO X TKL RAPID), a few newer-headset
   settings whose values G HUB doesn't name (host switching, the mix inputs, noise exposure), the Yeti 2's
   screen pictures and pairing on LSX / POWERPLAY receivers. The roadmap is in [TODO.md](TODO.md).
 
